@@ -1,0 +1,53 @@
+stages: [test, build, deploy]
+
+test:
+  stage: test
+  image: python:3.12-slim
+  services:
+    - name: postgres:17-alpine
+      alias: postgres
+    - name: mongo:8
+      alias: mongo
+  variables:
+    POSTGRES_DB: docuvault_test
+    POSTGRES_USER: docuvault
+    POSTGRES_PASSWORD: ci-only-password
+    POSTGRES_URL: "postgresql://docuvault:ci-only-password@postgres:5432/docuvault_test"
+    MONGO_URL: "mongodb://mongo:27017/"
+    MONGO_DATABASE: docuvault_test
+    JWT_SECRET: "ci-only-signing-key-not-for-production"
+  script:
+    - pip install -r requirements-test.txt
+    - python -m pytest -q
+
+build:
+  stage: build
+  image: docker:27-cli
+  services:
+    - name: docker:27-dind
+      alias: docker
+  variables:
+    DOCKER_HOST: tcp://docker:2376
+    DOCKER_TLS_CERTDIR: /certs
+    DOCKER_TLS_VERIFY: "1"
+    DOCKER_CERT_PATH: /certs/client
+  script:
+    - printf '%s' "$CI_REGISTRY_PASSWORD" | docker login "$CI_REGISTRY" -u "$CI_REGISTRY_USER" --password-stdin
+    - docker build --pull -t "$CI_REGISTRY_IMAGE:$CI_COMMIT_SHA" .
+    - docker push "$CI_REGISTRY_IMAGE:$CI_COMMIT_SHA"
+  rules:
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+
+deploy:
+  stage: deploy
+  image:
+    name: alpine/k8s:1.32.3
+    entrypoint: [""]
+  environment: production
+  resource_group: production
+  script:
+    - sed "s|DOCUVAULT_IMAGE|$CI_REGISTRY_IMAGE:$CI_COMMIT_SHA|" k8s/docuvault.yaml > rendered.yaml
+    - kubectl -n "$KUBE_NAMESPACE" apply -f rendered.yaml
+    - kubectl -n "$KUBE_NAMESPACE" rollout status deployment/docuvault --timeout=180s
+  rules:
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'

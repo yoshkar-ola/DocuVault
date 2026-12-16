@@ -1,0 +1,68 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: docuvault
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: docuvault
+  template:
+    metadata:
+      labels:
+        app: docuvault
+    spec:
+      automountServiceAccountToken: false
+      imagePullSecrets:
+        - name: docuvault-registry
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: api
+          image: DOCUVAULT_IMAGE
+          envFrom:
+            - secretRef:
+                name: docuvault-config
+          ports:
+            - name: http
+              containerPort: 8000
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              memory: 768Mi
+          startupProbe:
+            httpGet:
+              path: /health/live
+              port: http
+            periodSeconds: 3
+            failureThreshold: 30
+          readinessProbe:
+            httpGet:
+              path: /health/ready
+              port: http
+            timeoutSeconds: 6
+          livenessProbe:
+            httpGet:
+              path: /health/live
+              port: http
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: docuvault
+spec:
+  selector:
+    app: docuvault
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
